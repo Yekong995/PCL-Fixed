@@ -5,6 +5,8 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net.Http;
+using System.Text;
 using System.Threading;
 using Microsoft.VisualBasic;
 using Newtonsoft.Json.Linq;
@@ -13,7 +15,6 @@ namespace PCLCS.Modules;
 
 public class ResourceSearcher {
     private const int RESULT_PAGE_SIZE = 40;
-    private const string MSG_NO_CHINESE_RESULT = "无搜索结果，请尝试搜索其英文名称";
 
     // 输入
     public class SearchRequest {
@@ -35,7 +36,7 @@ public class ResourceSearcher {
         public bool CanContinue {
             get {
                 if (Tag.StartsWithF("/") || !Sources.HasFlagF(ResourcePlatforms.CurseForge)) Storage.CurseForgeTotal = 0;
-                if (Tag.EndsWithF("/") || !Sources.HasFlagF(ResourcePlatforms.Modrinth)) Storage.ModrinthTotal = 0;
+                if (Type == ResourceTypes.Map || Tag.EndsWithF("/") || !Sources.HasFlagF(ResourcePlatforms.Modrinth)) Storage.ModrinthTotal = 0;
                 if (Storage.CurseForgeTotal == -1 || Storage.ModrinthTotal == -1) return true;
                 return Storage.CurseForgeOffset < Storage.CurseForgeTotal || Storage.ModrinthOffset < Storage.ModrinthTotal;
             }
@@ -99,6 +100,9 @@ public class ResourceSearcher {
                     break;
                 case ResourceTypes.ResourcePack:
                     Address += "&classId=12";
+                    break;
+                case ResourceTypes.Map:
+                    Address += "&classId=17";
                     break;
             }
             if (Tag != "") Address += "&categoryId=" + Tag.BeforeFirst("/");
@@ -166,6 +170,8 @@ public class ResourceSearcher {
         /// 可供展示的所有工程的列表。
         /// </summary>
         public List<ResourceProject> Results = new List<ResourceProject>();
+        /// <summary>本次搜索指定的 MC 版本下，各工程实际支持的加载器，键为 <see cref="ResourceProject.Id"/>。</summary>
+        public readonly Dictionary<string, ModLoaders> ProjectModLoaders = new Dictionary<string, ModLoaders>();
         /// <summary>
         /// 当前的错误信息。如果没有则为 Nothing。
         /// </summary>
@@ -274,7 +280,7 @@ public class ResourceSearcher {
                             WordWeights[Word] += Similarity * Result.Item.Popularity; // 权重 += 相似度 * 受欢迎程度
                         }
                     }
-                    ModrinthAltSearchText = WordWeights.MaxBy(w => w.Value).Key;
+                    if (WordWeights.Count > 0) ModrinthAltSearchText = WordWeights.MaxBy(w => w.Value).Key;
                     Logger.Warn($"中文搜索关键词（Modrinth）：{ModrinthAltSearchText}");
                     // 直接请求工程
                     ModrinthSlugs = ModrinthSearchResults.Take(100).Select(r => r.Item.Slugs[ResourcePlatforms.Modrinth]).ToList();
@@ -282,8 +288,10 @@ public class ResourceSearcher {
             }
             // 结束
             if (string.IsNullOrEmpty(CurseForgeAltSearchText) && string.IsNullOrEmpty(ModrinthAltSearchText) && !ModrinthSlugs.Any()) {
-                throw new Exception(MSG_NO_CHINESE_RESULT);
+                throw new Exception("无搜索结果，请尝试搜索其英文名称");
             }
+            if (string.IsNullOrEmpty(CurseForgeAltSearchText)) Storage.CurseForgeTotal = 0;
+            if (string.IsNullOrEmpty(ModrinthAltSearchText) && !ModrinthSlugs.Any()) Storage.ModrinthTotal = 0;
         }
         Task.Progress = 0.05;
 
@@ -297,6 +305,12 @@ public class ResourceSearcher {
 
             List<Thread> WorkThreads = new List<Thread>();
             ConcurrentBag<(Exception Ex, ResourcePlatforms Source)> Errors = new ConcurrentBag<(Exception Ex, ResourcePlatforms Source)>();
+            int ModrinthOffset = Storage.ModrinthOffset;
+            bool CanSearchModrinth = Request.Sources.HasFlagF(ResourcePlatforms.Modrinth) &&
+                (Storage.ModrinthTotal == -1 || ModrinthOffset < Storage.ModrinthTotal);
+            void AdvanceSearchProgress() {
+                if (Task.Progress < 0.65) Task.Progress = Math.Min(0.65, Task.Progress + 0.15);
+            }
 
             // 在 1.14-，部分老 Mod 没有设置支持的加载器，因此添加 Forge 筛选就会出现遗漏
             // 所以，在发起请求时不筛选加载器，然后在返回的结果中自行筛除不是 Forge 的 Mod
@@ -324,50 +338,44 @@ public class ResourceSearcher {
                             }
                             // 更新结果
                             ProjectList.ForEach(p => SearchResults.Add(p));
-                            Storage.CurseForgeOffset += ((JArray)RequestResult["data"]).Count;
-                            Storage.CurseForgeTotal = RequestResult["pagination"]["totalCount"]?.ToObject<int>() ?? 0;
+                            int Count = ((JArray)RequestResult["data"]).Count;
+                            Storage.CurseForgeOffset += Count;
+                            Storage.CurseForgeTotal = Count == 0 ? Storage.CurseForgeOffset : RequestResult["pagination"]["totalCount"]?.ToObject<int>() ?? 0;
                             Logger.Info($"从 CurseForge 搜索到了 {ProjectList.Count} 个工程（总计已获取 {Storage.CurseForgeOffset} 个，共 {Storage.CurseForgeTotal} 个）");
                         } catch (Exception ex) {
                             Logger.Warn(ex, "CurseForge 搜索失败");
                             Storage.CurseForgeTotal = -1;
                             Errors.Add((ex, ResourcePlatforms.CurseForge));
                         }
-                        if (Task.Progress < 0.75) Task.Progress += 0.25; // 可能重复加载多页，所以不能直接给够
+                        AdvanceSearchProgress();
                     }, "CurseForge Search"));
                 }
 
                 // Modrinth 搜索
-                if (Request.Sources.HasFlagF(ResourcePlatforms.Modrinth) &&
-                   !(Storage.ModrinthTotal > -1 && Storage.ModrinthTotal <= Storage.ModrinthOffset) && // 剩余的未显示的搜索结果不足
-                   (!IsChineseSearch || (IsChineseSearch && !string.IsNullOrEmpty(ModrinthAltSearchText)))) { // 如果是中文搜索，就只在有对应搜索关键词的时候才继续
+                if (CanSearchModrinth && (!IsChineseSearch || !string.IsNullOrEmpty(ModrinthAltSearchText))) {
                     WorkThreads.Add(PclCore.RunInNewThread(
                     () => {
                         try {
                             string ModrinthUrl = Request.GetModrinthAddress(ModrinthAltSearchText ?? RawSearchText, IgnoreModLoaderFilter);
                             Logger.Info($"开始 Modrinth 搜索：{ModrinthUrl}");
                             JObject RequestResult = (JObject)PclNet.DlModRequest(ModrinthUrl);
-                            List<ResourceProject> ProjectList = new List<ResourceProject>();
-                            foreach (JToken JsonEntry in RequestResult["hits"]) {
-                                ProjectList.Add(new ResourceProject((JObject)JsonEntry));
-                            }
+                            var ProjectList = RequestResult["hits"].Select(p => new ResourceProject((JObject)p)).ToList();
                             // 更新结果
                             ProjectList.ForEach(p => SearchResults.Add(p));
-                            Storage.ModrinthOffset += ((JArray)RequestResult["hits"]).Count;
-                            Storage.ModrinthTotal = RequestResult["total_hits"]?.ToObject<int>() ?? 0;
+                            Storage.ModrinthOffset += ProjectList.Count;
+                            Storage.ModrinthTotal = ProjectList.Count == 0 ? Storage.ModrinthOffset : RequestResult["total_hits"]?.ToObject<int>() ?? 0;
                             Logger.Info($"从 Modrinth 搜索到了 {ProjectList.Count} 个工程（总计已获取 {Storage.ModrinthOffset} 个，共 {Storage.ModrinthTotal} 个）");
                         } catch (Exception ex) {
                             Logger.Warn(ex, "Modrinth 搜索失败");
                             Storage.ModrinthTotal = -1;
                             Errors.Add((ex, ResourcePlatforms.Modrinth));
                         }
-                        if (Task.Progress < 0.75) Task.Progress += 0.25; // 可能重复加载多页，所以不能直接给够
+                        AdvanceSearchProgress();
                     }, "Modrinth Search"));
                 }
 
                 // Modrinth 直接获取工程
-                if (Request.Sources.HasFlagF(ResourcePlatforms.Modrinth) &&
-                   !(Storage.ModrinthTotal > -1 && Storage.ModrinthTotal <= Storage.ModrinthOffset) && // 剩余的未显示的搜索结果不足
-                   ModrinthSlugs.Any()) { // 有直接获取的 Slug
+                if (CanSearchModrinth && ModrinthSlugs.Any()) {
                     WorkThreads.Add(PclCore.RunInNewThread(
                     () => {
                         try {
@@ -389,12 +397,11 @@ public class ResourceSearcher {
                             // 更新结果
                             ProjectList.ForEach(p => SearchResults.Add(p));
                             Logger.Info($"从 Modrinth 直接获取到了 {ProjectList.Count} 个工程");
-                            ModrinthSlugs.Clear(); // 防止重试/加载下一页时重复获取
                         } catch (Exception ex) {
                             Logger.Warn(ex, "Modrinth 直接获取失败");
                             Errors.Add((ex, ResourcePlatforms.Modrinth));
                         }
-                        if (Task.Progress < 0.75) Task.Progress += 0.25; // 可能重复加载多页，所以不能直接给够
+                        AdvanceSearchProgress();
                     }, "Modrinth Get"));
                 }
 
@@ -405,12 +412,41 @@ public class ResourceSearcher {
                 }
                 RawResults = new List<ResourceProject>(SearchResults);
 
-                ResourceProject.ApplyLoadersOfVersion(RawResults, Request.GameVersion);
+                if (!string.IsNullOrEmpty(Request.GameVersion) && (Request.Type == ResourceTypes.Mod || Request.Type == ResourceTypes.ModPack)) {
+                    foreach (ResourceProject Project in RawResults.Where(p => p.Platform == ResourcePlatforms.CurseForge)) {
+                        Storage.ProjectModLoaders[Project.Id] = Project.GetCurseForgeLoadersForVersion(Request.GameVersion);
+                    }
+                    try {
+                        // 搜索与直接获取可能命中同一工程，统一按版本校验（#9426）。
+                        var ProjectIds = RawResults.Where(p => p.Platform == ResourcePlatforms.Modrinth).Select(p => p.Id).Distinct().ToList();
+                        var LoadersByProject = GetModrinthLoadersForVersion(ProjectIds, Request.GameVersion, Task);
+                        if (Task.IsCanceled) return;
+                        RawResults.KeepIf(p => {
+                            if (p.Platform != ResourcePlatforms.Modrinth) return true;
+                            if (!LoadersByProject.TryGetValue(p.Id, out ModLoaders Loaders)) return false;
+                            Storage.ProjectModLoaders[p.Id] = Loaders;
+                            return Request.ModLoaders == ModLoaders.None || IgnoreModLoaderFilter || (Loaders & Request.ModLoaders) != ModLoaders.None;
+                        });
+                    } catch (Exception ex) {
+                        Logger.Warn(ex, "Modrinth 版本筛选失败");
+                        Storage.ModrinthOffset = ModrinthOffset;
+                        Storage.ModrinthTotal = -1;
+                        RawResults.KeepIf(p => p.Platform != ResourcePlatforms.Modrinth);
+                        Errors.Add((ex, ResourcePlatforms.Modrinth));
+                    }
+                }
+                if (!Errors.Any(e => e.Source == ResourcePlatforms.Modrinth)) {
+                    ModrinthSlugs.Clear();
+                    if (IsChineseSearch && string.IsNullOrEmpty(ModrinthAltSearchText)) Storage.ModrinthTotal = 0;
+                }
                 if (Task.IsCanceled) return;
 
                 // 仅保留兼容 Forge 的 Mod，或老版本中没有标注任何 Mod Loader 的 Mod
                 if (IgnoreModLoaderFilter) {
-                    RawResults.KeepIf(p => p.ModLoaders == ModLoaders.None || p.ModLoaders.HasFlagF(ModLoaders.Forge));
+                    RawResults.KeepIf(p => {
+                        ModLoaders Loaders = Storage.ProjectModLoaders.GetOrDefault(p.Id, p.ModLoaders);
+                        return Loaders == ModLoaders.None || Loaders.HasFlagF(ModLoaders.Forge);
+                    });
                 }
 
                 // 确保存在结果
@@ -418,10 +454,10 @@ public class ResourceSearcher {
                 if (!RawResults.Any()) {
                     if (Errors.Any()) {
                         throw Errors.First().Ex;
-                    } else {
-                        if (IsChineseSearch && !(Request.Type == ResourceTypes.Mod || Request.Type == ResourceTypes.DataPack)) {
-                            throw new Exception(MSG_NO_CHINESE_RESULT);
-                        } else if (Request.Sources == ResourcePlatforms.CurseForge && Request.Tag.StartsWithF("/")) {
+                    } else if (Request.CanContinue) {
+                        continue; // 当前批次可能被版本筛选全部排除
+                    } else if (!RealResults.Any() && !Storage.Results.Any()) {
+                        if (Request.Sources == ResourcePlatforms.CurseForge && Request.Tag.StartsWithF("/")) {
                             throw new Exception("CurseForge 不兼容所选的类型");
                         } else if (Request.Sources == ResourcePlatforms.Modrinth && Request.Tag.EndsWithF("/")) {
                             throw new Exception("Modrinth 不兼容所选的类型");
@@ -432,7 +468,8 @@ public class ResourceSearcher {
                 } else if (Errors.Any()) {
                     // 有结果但是有错误
                     if (Errors.Any(e => e.Source == ResourcePlatforms.CurseForge)) {
-                        Storage.ErrorMessage = $"无法连接到 CurseForge，所以目前仅显示了来自 Modrinth 的内容，搜索结果可能不全。{Environment.NewLine}请稍后再试，或使用 VPN 改善网络环境。";
+                        Storage.ErrorMessage = $"无法连接到 CurseForge，所以目前仅显示了来自 Modrinth 的内容，搜索结果可能不全。{Environment.NewLine}" +
+                            (Environment.OSVersion.Version.Major < 10 ? "CurseForge 官方已终止对老版本 Windows 的支持，需要升级 Windows 才能恢复。" : "请稍后再试，或使用 VPN 改善网络环境。");
                     } else {
                         Storage.ErrorMessage = $"无法连接到 Modrinth，所以目前仅显示了来自 CurseForge 的内容，搜索结果可能不全。{Environment.NewLine}请稍后再试，或使用 VPN 改善网络环境。";
                     }
@@ -525,6 +562,76 @@ public class ResourceSearcher {
 
         #endregion
 
+        if (PclCore.GetSetting<bool>("ToolDownloadTranslateDescription")) TranslateDescriptions(RealResults);
+    }
+
+    // 缺少工程表示没有对应版本；存在但值为 None 表示版本未标注可识别的加载器。
+    private static Dictionary<string, ModLoaders> GetModrinthLoadersForVersion(List<string> ProjectIds, string GameVersion, LoaderTask<SearchRequest, int> Task) {
+        var Result = new Dictionary<string, ModLoaders>();
+        if (ProjectIds.Count == 0) return Result;
+        var LoaderNames = EnumUtils.GetAllFlags<ModLoaders>().ToDictionary(l => l.ToString(), StringComparer.OrdinalIgnoreCase);
+        string Versions = StringUtils.UrlEscape(new JArray(GameVersion).ToString(Formatting.None));
+        for (int i = 0; i < ProjectIds.Count; i += 100) {
+            if (Task.IsCanceled) break;
+            string Url = "https://api.modrinth.com/v2/versions?include_changelog=false&project_ids=" +
+                StringUtils.UrlEscape(new JArray(ProjectIds.Skip(i).Take(100)).ToString(Formatting.None)) +
+                "&game_versions=" + Versions;
+            foreach (JObject Version in (JArray)PclNet.DlModRequest(Url)) {
+                string Id = Version["project_id"].ToString();
+                ModLoaders Loaders = Result.GetOrDefault(Id);
+                foreach (JToken Loader in Version["loaders"]) Loaders |= LoaderNames.GetOrDefault(Loader.ToString());
+                Result[Id] = Loaders;
+            }
+            Task.Progress = Math.Min(0.95, Task.Progress + 0.1);
+        }
+        return Result;
+    }
+
+    private static readonly Lazy<JsonConfigProvider> TranslationCache = new Lazy<JsonConfigProvider>(
+        () => new JsonConfigProvider(PclCore.GetPathTemp() + "Cache\\ResourceTranslation.json"));
+    private static readonly ConcurrentDictionary<(string Key, string Original), bool> AttemptedTranslations = new();
+
+    private static void TranslateDescriptions(IEnumerable<ResourceProject> Results) {
+        var Pending = new List<(ResourceProject Project, string Key)>();
+        foreach (ResourceProject Project in Results) {
+            if (string.IsNullOrWhiteSpace(Project.Description)) continue;
+            string Key = $"{Project.Platform}:{Project.Id}";
+            var Entry = TranslationCache.Value.Read<JToken>(Key, null, false) as JObject;
+            if (Entry?["Original"]?.ToString() == Project.Description && !string.IsNullOrWhiteSpace(Entry["Text"]?.ToString())) {
+                Project.ChineseDescription = Entry["Text"].ToString();
+            } else if (AttemptedTranslations.TryAdd((Key, Project.Description), true)) {
+                Pending.Add((Project, Key));
+            }
+        }
+        foreach (var Batch in Pending.GroupBy(p => p.Project.Platform)) {
+            PclCore.RunInNewThread(() => {
+                try {
+                    var Projects = Batch.ToDictionary(p => p.Project.Id);
+                    bool IsCF = Batch.Key == ResourcePlatforms.CurseForge;
+                    string Url = "https://mod.mcimirror.top/translate/" + (IsCF ? "curseforge" : "modrinth");
+                    var Body = new JObject();
+                    if (IsCF) {
+                        Body["modids"] = JArray.FromObject(Projects.Keys.Select(id => int.Parse(id)));
+                    } else {
+                        Body["project_ids"] = JArray.FromObject(Projects.Keys);
+                    }
+                    var Translations = JArray.Parse(NetCore.NetRequestByClientRetry(Url, HttpMethod.Post,
+                        Content: Body.ToString(), ContentType: "application/json", RequireJson: true, Encoding: Encoding.UTF8));
+                    string IdField = IsCF ? "modid" : "project_id";
+                    foreach (JObject Result in Translations) {
+                        if (!Projects.TryGetValue(Result[IdField]?.ToString() ?? "", out var Target)) continue;
+                        string Translation = (string)Result["translated"];
+                        if (string.IsNullOrWhiteSpace(Translation) || Target.Project.Description != (string)Result["original"]) continue;
+                        Target.Project.SetTranslation(Translation);
+                        TranslationCache.Value.Set<JToken>(Target.Key, new JObject {
+                            ["Original"] = Target.Project.Description, ["Text"] = Translation
+                        }, false);
+                    }
+                } catch (Exception ex) {
+                    Logger.Warn(ex, $"获取 {Batch.Key} 资源中文简介失败");
+                }
+            }, $"{Batch.Key} Translation");
+        }
     }
 
     private static readonly List<SearchEntry<WikiEntry>> CurseForgeSearchEntries = GetSearchEntriesCache(ResourcePlatforms.CurseForge).ToList();

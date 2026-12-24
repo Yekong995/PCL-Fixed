@@ -60,6 +60,17 @@ Public Class PageResource
     End Property
     Private _Type As ResourceTypes = -1
 
+    Public Property ShowSource As Boolean
+        Get
+            Return ComboSearchSource.Visibility = Visibility.Visible
+        End Get
+        Set(Value As Boolean)
+            ComboSearchSource.Visibility = If(Value, Visibility.Visible, Visibility.Collapsed)
+            LabSearchSource.Visibility = ComboSearchSource.Visibility
+            Grid.SetColumnSpan(TextSearchName, If(Value, 2, 5))
+        End Set
+    End Property
+
 #End Region
 
 #Region "加载"
@@ -144,14 +155,17 @@ Public Class PageResource
     '结果 UI 化
     Private Sub Load_OnFinish()
         Try
+            '后续批次可能全部被版本筛选排除，此时仍展示最后一个有效页。
+            Page = Math.Min(Page, Math.Max(0, Storage.Results.Count - 1) \ PAGE_SIZE)
             Logger.Info($"开始可视化{TypeNameSpaced}列表，已储藏 {Storage.Results.Count} 个结果，当前在第 {Page + 1} 页")
             '列表项
             PanProjects.Children.Clear()
-            Dim Index As Integer = Math.Min(Page * PAGE_SIZE, Storage.Results.Count - 1)
+            Dim Index As Integer = Page * PAGE_SIZE
             For Each Result In Storage.Results.GetRange(Index, Math.Min(Storage.Results.Count - Index, PAGE_SIZE))
                 PanProjects.Children.Add(Result.ToResourceItem(
                     ShowMcVersionDesc:=Loader.Input.GameVersion Is Nothing,
-                    ShowLoaderDesc:=Loader.Input.ModLoaders = ModLoaders.None AndAlso (PageType = ResourceTypes.Mod OrElse PageType = ResourceTypes.ModPack)))
+                    ShowLoaderDesc:=Loader.Input.ModLoaders = ModLoaders.None AndAlso (PageType = ResourceTypes.Mod OrElse PageType = ResourceTypes.ModPack),
+                    ProjectModLoaders:=Storage.ProjectModLoaders.GetOrDefault(Result.Id, Result.ModLoaders)))
             Next
             '页码
             CardPages.Visibility = If(Storage.Results.Count > 40 OrElse

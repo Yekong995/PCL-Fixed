@@ -141,8 +141,11 @@ public class ResourceVersion {
             Result.Hash = ((JArray)Data["hashes"]).ToList().FirstOrDefault(s => s["algo"]?.ToObject<int>() == 1)?["value"]?.ToString().Lower();
             if (Result.Hash is null) Result.Hash = ((JArray)Data["hashes"]).ToList().FirstOrDefault(s => s["algo"]?.ToObject<int>() == 2)?["value"]?.ToString().Lower();
             // DownloadAddress
-            string Url = Data["downloadUrl"].ToString();
-            if (Url == "") Url = $"https://edge.forgecdn.net/files/{int.Parse(Result.Id.Substring(0, 4))}/{int.Parse(Result.Id.Substring(4))}/{Result.FileName}";
+            string Url = Data["downloadUrl"]?.ToString();
+            if (string.IsNullOrEmpty(Url)) {
+                int FileId = int.Parse(Result.Id);
+                Url = $"https://edge.forgecdn.net/files/{FileId / 1000}/{FileId % 1000}/{Result.FileName}";
+            }
             Result.DownloadUrls = ParseCurseForgeDownloadUrls(Url.Replace(Result.FileName, StringUtils.UrlEscape(Result.FileName))); // 对脑残 CurseForge 的下载地址进行多种修正
             Result.DownloadUrls.Add(PclNet.DlSourceModGet(Url)); // 添加镜像源；注意 MCIM 源不支持 URL 编码后的文件名，必须传入 URL 编码前的文件名
             Result.DownloadUrls = Result.DownloadUrls.Distinct().ToList(); // 最终去重
@@ -341,8 +344,8 @@ public class ResourceVersion {
         if (TrackLoader.Flags().Any()) Arguments.Add("mr_loader", TrackLoader.Flags().First().ToString().Lower());
         string Argument = Arguments.Select(a => $"{a.Key}={a.Value}").Join("&");
         foreach (string Url in Urls) {
-            if (!Url.ContainsIgnoreCase("cdn.modrinth.com/")) yield return Url;
-            yield return $"{Url}{(Url.Contains("?") ? "&" : "?")}{Argument}";
+            yield return Url.ContainsIgnoreCase("cdn.modrinth.com/")
+                ? $"{Url}{(Url.Contains("?") ? "&" : "?")}{Argument}" : Url;
         }
     }
     public enum DownloadReason {

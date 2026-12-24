@@ -33,14 +33,14 @@ public static class NetCore {
     public static string NetRequestByClient(string Url, HttpMethod Method = null,
             object Content = null, string ContentType = null, string Accept = "*/*",
             int Timeout = 25000, string[,] Headers = null, bool RequireJson = false,
-            Encoding Encoding = null, bool SimulateBrowserHeaders = false, bool MakeLog = true) {
+            Encoding Encoding = null, bool SimulateBrowserHeaders = false, bool MakeLog = true, int? MaxBytes = null) {
         if (Method is null) Method = HttpMethod.Get;
         if (MakeLog) Logger.Info($"发起网络请求（{Method.Method}，{Url}），最大超时 {Timeout}");
         try {
             Dictionary<string, string> HeaderDictionary = (Headers ?? new string[0, 0]).ToDictionary();
             if (ContentType is not null) HeaderDictionary["Content-Type"] = ContentType;
             if (Accept is not null) HeaderDictionary["Accept"] = Accept;
-            string Result = SendRequest(Url, Method, Content, HeaderDictionary, SimulateBrowserHeaders: SimulateBrowserHeaders, Timeout: Timeout, Encoding: Encoding).GetString(Encoding);
+            string Result = SendRequest(Url, Method, Content, HeaderDictionary, SimulateBrowserHeaders: SimulateBrowserHeaders, Timeout: Timeout, Encoding: Encoding, MaxBytes: MaxBytes).GetString(Encoding);
             // 检查结果是否为完整 JSON（在 #6683 中可能返回空，在被 GFW 截断时可能不完整）
             // 在此处检查并报错，可以让 NetRequestByClientRetry 等方法进行重试
             if (RequireJson) {
@@ -67,49 +67,25 @@ public static class NetCore {
     public static string NetRequestByClientRetry(string Url, HttpMethod Method = null, string BackupUrl = null,
             object Content = null, string ContentType = null, string Accept = "*/*",
             string[,] Headers = null, bool RequireJson = false,
-            Encoding Encoding = null, bool SimulateBrowserHeaders = false) {
-        int RetryCount = 0;
-        Exception RetryException = null;
+            Encoding Encoding = null, bool SimulateBrowserHeaders = false, int? MaxBytes = null) {
+        int[] Timeouts = { 10000, 30000, 4000 };
+        int CurrentAttempt = 0;
         long StartTime = PclCore.GetTimeMs();
-        // 原 VB 使用 GoTo Retry 从 Catch 跳回 Try 内部，C# 不允许跨 try 边界跳转，改为循环重试
-        while (true) {
-            try {
-                switch (RetryCount) {
-                    case 0: // 正常尝试
-                        return NetRequestByClient(Url, Method, Content, ContentType, Accept, 10000, Headers, RequireJson, Encoding, SimulateBrowserHeaders);
-                    case 1: // 慢速重试
-                        Thread.Sleep(500);
-                        return NetRequestByClient(Url, Method, Content, ContentType, Accept, 30000, Headers, RequireJson, Encoding, SimulateBrowserHeaders);
-                    default: // 快速重试
-                        if (PclCore.GetTimeMs() - StartTime > 5500) {
-                            // 若前两次加载耗费 5 秒以上，才进行重试
-                            Thread.Sleep(500);
-                            return NetRequestByClient(Url, Method, Content, ContentType, Accept, 4000, Headers, RequireJson, Encoding, SimulateBrowserHeaders);
-                        } else {
-                            throw RetryException;
-                        }
-                }
-            } catch (Exception ex) {
+        return Retrier.Attempt<string>(maxAttempts: (uint)Timeouts.Length, delay: _ => TimeSpan.FromMilliseconds(500),
+            func: Attempt => {
+                CurrentAttempt = Attempt;
+                return NetRequestByClient(Attempt > 0 ? BackupUrl ?? Url : Url, Method, Content, ContentType, Accept,
+                    Timeouts[Attempt], Headers, RequireJson, Encoding, SimulateBrowserHeaders, MaxBytes: MaxBytes);
+            },
+            isRetryAllowed: ex => {
                 ex.ThrowIfCanceled();
                 if (ex is HttpRequestCodeException reqEx) {
-                    if (reqEx.StatusCode == HttpStatusCode.Forbidden) throw;
-                    if (reqEx.StatusCode == HttpStatusCode.NotFound) throw;
+                    if (reqEx.StatusCode == HttpStatusCode.Forbidden || reqEx.StatusCode == HttpStatusCode.NotFound) return false;
                     if (reqEx.StatusCode == (HttpStatusCode)429) Thread.Sleep(10000); // Too Many Requests
                 }
-                // 重试
-                switch (RetryCount) {
-                    case 0:
-                        RetryException = ex;
-                        RetryCount += 1;
-                        break;
-                    case 1:
-                        RetryCount += 1;
-                        break;
-                    default:
-                        throw;
-                }
-            }
-        }
+                // 若前两次加载耗费 5 秒以上，才进行第三次尝试
+                return CurrentAttempt == 0 || PclCore.GetTimeMs() - StartTime > 5500;
+            });
     }
     /// <summary>
     /// 生成数个线程，同时发送网络请求并获取返回内容。
@@ -118,7 +94,7 @@ public static class NetCore {
     public static string NetRequestByClientMultiple(string Url, HttpMethod Method = null, int ThreadCount = 3,
             object Content = null, string ContentType = null, string Accept = "*/*",
             string[,] Headers = null, bool RequireJson = false, int Timeout = 25000,
-            Encoding Encoding = null, bool SimulateBrowserHeaders = false) {
+            Encoding Encoding = null, bool SimulateBrowserHeaders = false, int? MaxBytes = null) {
         List<Thread> Threads = new List<Thread>();
         string RequestResult = null;
         Exception RequestEx = null;
@@ -127,7 +103,7 @@ public static class NetCore {
             Thread th = new Thread(
             () => {
                 try {
-                    RequestResult = NetRequestByClient(Url, Method, Content, ContentType, Accept, Timeout, Headers, RequireJson, Encoding, SimulateBrowserHeaders);
+                    RequestResult = NetRequestByClient(Url, Method, Content, ContentType, Accept, Timeout, Headers, RequireJson, Encoding, SimulateBrowserHeaders, MaxBytes: MaxBytes);
                 } catch (Exception ex) {
                     FailCount += 1;
                     RequestEx = ex;
@@ -217,19 +193,21 @@ public static class NetCore {
     /// <summary>
     /// 通过多线程下载引擎下载文件。
     /// </summary>
-    public static void NetDownloadByLoader(string Url, string LocalPath, LoaderBase LoaderToSyncProgress = null, FileChecker Check = null, bool SimulateBrowserHeaders = false) {
-        NetDownloadByLoader(new[] { Url }, LocalPath, LoaderToSyncProgress, Check, SimulateBrowserHeaders);
+    public static void NetDownloadByLoader(string Url, string LocalPath, LoaderBase LoaderToSyncProgress = null, FileChecker Check = null, bool SimulateBrowserHeaders = false, ProgressProvider p = null) {
+        NetDownloadByLoader(new[] { Url }, LocalPath, LoaderToSyncProgress, Check, SimulateBrowserHeaders, p);
     }
     /// <summary>
     /// 通过多线程下载引擎下载文件。
     /// </summary>
     /// <param name="Urls">文件的 Url 列表。</param>
     /// <param name="LocalPath">下载的本地地址。</param>
-    public static void NetDownloadByLoader(IEnumerable<string> Urls, string LocalPath, LoaderBase LoaderToSyncProgress = null, FileChecker Check = null, bool SimulateBrowserHeaders = false) {
+    public static void NetDownloadByLoader(IEnumerable<string> Urls, string LocalPath, LoaderBase LoaderToSyncProgress = null, FileChecker Check = null, bool SimulateBrowserHeaders = false, ProgressProvider p = null) {
         LoaderDownload NewTask = new LoaderDownload($"文件下载 {PclCore.GetUuid()}#", new List<NetFile> { new NetFile(Urls, LocalPath, Check, SimulateBrowserHeaders) });
         try {
-            NewTask.WaitForExit(LoaderToSyncProgress: LoaderToSyncProgress);
+            NewTask.WaitForExit(LoaderToSyncProgress: p is null ? LoaderToSyncProgress : null,
+                c: LoaderToSyncProgress?.CreateCancellationToken() ?? CancellationToken.None, p: p);
         } catch (Exception ex) {
+            ex.ThrowIfCanceled();
             throw new WebException($"多线程直接下载文件失败（第一下载源：" + Urls.First() + "）", ex);
         } finally {
             NewTask.Cancel();
@@ -243,7 +221,7 @@ public static class NetCore {
     // 基础请求函数
     private static byte[] SendRequest(string Url, HttpMethod Method,
             object Content = null, Dictionary<string, string> Headers = null,
-            bool SimulateBrowserHeaders = false, int Timeout = 25000, Encoding Encoding = null) {
+            bool SimulateBrowserHeaders = false, int Timeout = 25000, Encoding Encoding = null, int? MaxBytes = null) {
         if (PclCore.RunInUi() && !Url.Contains("//127.")) throw new Exception("在 UI 线程执行了网络请求");
         HttpRequestMessage Request = null; CancellationTokenSource CancelToken = null; HttpResponseMessage Response = null;
         try {
@@ -277,6 +255,7 @@ public static class NetCore {
                 }
             }
             PclUiBridge.SecretHeadersSign(Url, Request, SimulateBrowserHeaders);
+            if (MaxBytes.HasValue) Request.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true }; // 避免 CacheCow 在大小检查前完整缓冲正文
             // 发送请求
             // CacheCow 读取缓存时若文件被占用，会调用不存在的 System.Net.Http.Formatting.resources，抛出异常（#8150）
             Retrier.Attempt(delay: _ => TimeSpan.FromMilliseconds(200), isRetryAllowed: ex => ex is FileNotFoundException || ex is IOException, action:
@@ -290,14 +269,9 @@ public static class NetCore {
                 }
             });
             // 读取响应
-            byte[] ResponseBytes;
             CancelToken.Dispose(); CancelToken = new CancellationTokenSource(Timeout);
-            using (Stream ResponseStream = Response.Content.ReadAsStreamAsync().GetResultWithTimeout(CancelToken, Timeout)) {
-                using (MemoryStream Stream = new MemoryStream()) {
-                    ResponseStream.CopyToAsync(Stream, 81920, CancelToken.Token).GetResultWithTimeout(CancelToken, Timeout);
-                    ResponseBytes = Stream.ToArray();
-                }
-            }
+            if (MaxBytes.HasValue) Response.Content.LoadIntoBufferAsync(MaxBytes.Value).GetResultWithTimeout(CancelToken, Timeout);
+            byte[] ResponseBytes = Response.Content.ReadAsByteArrayAsync().GetResultWithTimeout(CancelToken, Timeout);
             if (!Response.IsSuccessStatusCode) {
                 string ResponseMessage = ResponseBytes.GetString(Encoding);
                 throw new HttpRequestCodeException(
@@ -385,10 +359,9 @@ public static class NetCore {
     /// <summary>
     /// 是否有正在进行中、需要在任务管理页面显示的下载任务？
     /// </summary>
-    public static bool HasDownloadingTask(bool IgnoreCustomDownload = false) {
+    public static bool HasDownloadingTask(Func<LoaderBase, bool> Filter = null) {
         return PclUiBridge.LoaderTaskbar().Any(
-        Task => Task.Show && Task.State == LoadState.Loading &&
-                       (!IgnoreCustomDownload || !Task.Name.ToString().Contains("自定义下载")));
+            Task => Task.Show && Task.State == LoadState.Loading && (Filter is null || Filter(Task)));
     }
 
     /// <summary>
@@ -1126,10 +1099,20 @@ public class NetFile {
             CancelToken.Dispose(); CancelToken = new CancellationTokenSource(); // 重置超时，不再让 CancellationToken 在固定时间后触发（#8488）
             ResponseStream = Response.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
             if (PclCore.GetSetting<bool>("SystemDebugDelay")) System.Threading.Thread.Sleep(PclCore.RandomInteger(50, 3000));
-            byte[] ResponseBytes = new byte[16385];
-            HttpDataCount = ResponseStream.ReadAsync(ResponseBytes, 0, 16384, CancelToken.Token).GetResultWithTimeout(CancelToken, Timeout);
+            byte[] ResponseBytes = new byte[16384];
             while ((IsUnknownSize || Th.DownloadUndone > 0) && // 判断是否下载完成
-                        HttpDataCount > 0 && !PclCore.IsProgramEnding && State < NetState.Merging && (!Th.Source.IsFailed || Th.Source.SingleThread == Th)) {
+                        !PclCore.IsProgramEnding && State < NetState.Merging && (!Th.Source.IsFailed || Th.Source.SingleThread == Th)) {
+                // 最多额外读取一个字节以探测超长响应
+                long Remaining = Check is not null && Check.ActualSize >= 0 ? Check.ActualSize - Th.DownloadStart - Th.DownloadDone : long.MaxValue;
+                int ReadCount = (int)Math.Min(ResponseBytes.Length - 1, Math.Max(0, Remaining)) + 1;
+                HttpDataCount = ResponseStream.ReadAsync(ResponseBytes, 0, ReadCount, CancelToken.Token).GetResultWithTimeout(CancelToken, Timeout);
+                if (HttpDataCount > Remaining) throw new InvalidDataException($"将要下载的内容超过了要求的大小：{Check.ActualSize}");
+                if (HttpDataCount == 0) {
+                    if (Check is not null && Check.ActualSize > Th.DownloadStart + Th.DownloadDone) {
+                        throw new InvalidDataException($"下载不完整：应下载 {Check.ActualSize - Th.DownloadStart} 字节，实际下载 {Th.DownloadDone} 字节。");
+                    }
+                    break;
+                }
                 // 限速
                 while (NetCore.NetTaskSpeedLimitHigh > 0 && NetCore.NetTaskSpeedLimitLeft <= 0) {
                     System.Threading.Thread.Sleep(16);
@@ -1169,7 +1152,6 @@ public class NetFile {
                     // 无数据，且已超时
                     throw new TimeoutException("操作超时，无数据。");
                 }
-                HttpDataCount = ResponseStream.ReadAsync(ResponseBytes, 0, 16384, CancelToken.Token).GetResultWithTimeout(CancelToken, Timeout);
             }
         SourceBreak:
             if (State == NetState.Canceled || (Th.Source.IsFailed && Th.Source.SingleThread != Th) || (Th.DownloadUndone > 0 && !IsUnknownSize)) {
@@ -1215,7 +1197,7 @@ public class NetFile {
         Th.Source.Ex = ex;
         // 根据情况判断，是否在多线程下禁用下载源（连续错误过多，或不支持断点续传）
         bool IsRangeNotSupported = ex is NetCore.RangeNotSupportedException || ex.Message.Contains("(416)");
-        if (IsMergeFailure || IsRangeNotSupported ||
+        if (IsMergeFailure || IsRangeNotSupported || ex is InvalidDataException ||
            ex.Message.Contains("(502)") || ex.Message.Contains("(404)") ||
            ex.Message.Contains("未能解析") || ex.Message.Contains("无返回数据") || ex.Message.Contains("空间不足") ||
            ((ex.Message.Contains("(403)") || ex.Message.Contains("(429)")) && !Th.Source.Url.Contains("bmclapi")) || // BMCLAPI 的部分源在高频率请求下会返回 403/429，所以不应因此禁用下载源

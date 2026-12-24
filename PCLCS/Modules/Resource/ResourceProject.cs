@@ -49,6 +49,14 @@ public class ResourceProject {
     /// 英文描述。
     /// </summary>
     public string Description { get; }
+    /// <summary>尚未获取译文时为 null，列表显示原文。</summary>
+    public string ChineseDescription { get; internal set; }
+    public event EventHandler<EventArgs> InfoUpdated;
+
+    public void SetTranslation(string Text) {
+        ChineseDescription = Text;
+        PclCore.RunInUi(() => InfoUpdated?.Invoke(this, EventArgs.Empty));
+    }
     /// <summary>
     /// 来源网站的工程页面网址。确保格式一定标准。
     /// CurseForge：https://www.curseforge.com/minecraft/mc-mods/jei
@@ -64,7 +72,7 @@ public class ResourceProject {
     /// </summary>
     public int DownloadCount { get; }
     /// <summary>
-    /// 所有支持的 Mod 加载器。可能为 <see cref="ModLoaders.None"/>。
+    /// 任意版本支持过的 Mod 加载器。可能为 <see cref="ModLoaders.None"/>。
     /// </summary>
     public ModLoaders ModLoaders { get; } = ModLoaders.None;
     /// <summary>
@@ -87,10 +95,7 @@ public class ResourceProject {
     /// 若非从 Modrinth 获取则为 Nothing。
     /// </summary>
     public List<string> UnsafeGameVersions { get; }
-    /// <summary>
-    /// 指定 MC 版本实际支持的 Mod 加载器。仅用于展示，不会被缓存。
-    /// </summary>
-    public ModLoaders LoadersOfVersion = ModLoaders.None;
+
     /// <summary>
     /// 各 MC 版本实际支持的 Mod 加载器，仅 CurseForge 有效。
     /// </summary>
@@ -103,7 +108,7 @@ public class ResourceProject {
     /// <summary>
     /// 关联的数据库条目。若为 Nothing 则没有。
     /// </summary>
-    private WikiEntry WikiEntry {
+    public WikiEntry WikiEntry {
         get {
             if (!LoadedDatabase) {
                 LoadedDatabase = true;
@@ -173,14 +178,11 @@ public class ResourceProject {
                 Website = Data["links"]["websiteUrl"].ToString().TrimEnd('/');
                 LastUpdate = Data["dateReleased"]?.ToObject<DateTime>() ?? default; // #1194
                 DownloadCount = Data["downloadCount"]?.ToObject<int>() ?? 0;
-                if (((JContainer)Data["logo"]).Count > 0) {
-                    if (Data["logo"]["thumbnailUrl"] is null || Data["logo"]["thumbnailUrl"].ToString() == "") {
-                        LogoUrl = Data["logo"]["url"]?.ToString();
-                    } else {
-                        LogoUrl = Data["logo"]["thumbnailUrl"]?.ToString();
-                    }
+                if (Data["logo"] is JObject Logo) {
+                    LogoUrl = Logo["thumbnailUrl"]?.ToString();
+                    if (string.IsNullOrEmpty(LogoUrl)) LogoUrl = Logo["url"]?.ToString();
+                    if (LogoUrl == "") LogoUrl = null;
                 }
-                if (LogoUrl == "") LogoUrl = null;
                 // Type
                 if (Website.Contains("/mc-mods/") || Website.Contains("/mod/")) {
                     Types = ResourceTypes.Mod;
@@ -192,6 +194,8 @@ public class ResourceProject {
                     Types = ResourceTypes.ResourcePack;
                 } else if (Website.Contains("/shaders/")) {
                     Types = ResourceTypes.Shader;
+                } else if (Website.Contains("/worlds/")) {
+                    Types = ResourceTypes.Map;
                 } else {
                     Types = ResourceTypes.DataPack;
                 }
@@ -205,15 +209,18 @@ public class ResourceProject {
                     List<string> GameVersions = File["gameVersions"].ToObject<List<string>>();
                     if (!GameVersions.Any(v => McVersion.IsStandardFormat(v))) continue;
                     Files.Add(new KeyValuePair<int, List<string>>(File["id"].ToObject<int>(), GameVersions));
+                    foreach (string FileVersion in GameVersions.Where(v => McVersion.IsStandardFormat(v))) {
+                        LoadersPerVersion[FileVersion] = LoadersPerVersion.GetOrDefault(FileVersion) | NewFile.ModLoaders;
+                    }
                 }
                 foreach (JToken File in Data["latestFilesIndexes"] ?? new JArray()) { // 这俩玩意儿包含的文件不一样，见 #3599
                     if (!McVersion.IsStandardFormat(File["gameVersion"]?.ToString())) continue;
                     Files.Add(new KeyValuePair<int, List<string>>(File["fileId"].ToObject<int>(), new List<string> { File["gameVersion"].ToString() }));
                     // 部分早期上传的文件没有标注加载器
-                    if (File["modLoader"] is not null) {
+                    if (File["modLoader"]?.ToObject<int?>() is int LoaderType) {
                         string FileVersion = File["gameVersion"].ToString();
                         LoadersPerVersion[FileVersion] = LoadersPerVersion.GetOrDefault(FileVersion) |
-                            Resource.FromCurseForgeModLoaderType(File["modLoader"].ToObject<int>());
+                            Resource.FromCurseForgeModLoaderType(LoaderType);
                     }
                 }
                 CurseForgeFileIds = Files.Select(f => f.Key).Distinct().ToList();
@@ -287,6 +294,14 @@ public class ResourceProject {
                         case 6553: Tags.Add("写实风"); break;
                         case 6554: Tags.Add("幻想风"); break;
                         case 6555: Tags.Add("原版风"); break;
+                        // 地图
+                        case 248: Tags.Add("冒险"); break;
+                        case 249: Tags.Add("建筑"); break;
+                        case 250: Tags.Add("小游戏"); break;
+                        case 251: Tags.Add("跑酷"); break;
+                        case 252: Tags.Add("解谜"); break;
+                        case 253: Tags.Add("生存"); break;
+                        case 4464: Tags.Add("需要 Mod"); break;
                         // 数据包
                         case 6948: Tags.Add("冒险"); break;
                         case 6949: Tags.Add("幻想"); break;
@@ -560,35 +575,8 @@ public class ResourceProject {
         return (Title, Subtitle);
     }
 
-    /// <summary>
-    /// 为工程列表应用指定 MC 版本实际支持的 Mod 加载器，仅用于展示。
-    /// </summary>
-    public static void ApplyLoadersOfVersion(IEnumerable<ResourceProject> Projects, string GameVersion) {
-        if (string.IsNullOrEmpty(GameVersion)) return;
-        foreach (ResourceProject Project in Projects) {
-            if (Project.Platform == ResourcePlatforms.CurseForge) Project.LoadersOfVersion = Project.GetCurseForgeLoadersForVersion(GameVersion);
-        }
-        List<ResourceProject> ModrinthProjects = Projects.Where(p => p.Platform == ResourcePlatforms.Modrinth).ToList();
-        if (!ModrinthProjects.Any()) return;
-        try {
-            JArray Versions = (JArray)PclNet.DlModRequest($"https://api.modrinth.com/v2/versions?project_ids=[\"{ModrinthProjects.Select(p => p.Id).Join("\",\"")}\"]&game_versions=[\"{GameVersion}\"]&include_changelog=false");
-            foreach (JObject Version in Versions) {
-                ResourceProject Project = ModrinthProjects.FirstOrDefault(p => p.Id == Version["project_id"].ToString());
-                if (Project is null) continue;
-                foreach (JToken RawLoader in Version["loaders"]) {
-                    foreach (ModLoaders Loader in EnumUtils.GetAllFlags<ModLoaders>()) {
-                        if (RawLoader.ToString().Lower() == Loader.ToString().Lower()) Project.LoadersOfVersion |= Loader;
-                    }
-                }
-            }
-        } catch (Exception ex) {
-            Logger.Warn(ex, $"获取工程在 {GameVersion} 下支持的加载器失败");
-        }
-        foreach (ResourceProject Project in ModrinthProjects) { // 没有标注加载器时，退回未筛选的加载器
-            if (Project.LoadersOfVersion == ModLoaders.None) Project.LoadersOfVersion = Project.ModLoaders;
-        }
-    }
-    private ModLoaders GetCurseForgeLoadersForVersion(string GameVersion) {
+    // 搜索结果持有本次筛选的加载器，避免把选中的 MC 版本带入全局工程缓存。
+    internal ModLoaders GetCurseForgeLoadersForVersion(string GameVersion) {
         ModLoaders Result = LoadersPerVersion.GetOrDefault(GameVersion);
         return Result == ModLoaders.None ? this.ModLoaders : Result;
     }

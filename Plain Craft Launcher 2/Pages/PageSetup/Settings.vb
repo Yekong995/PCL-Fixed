@@ -26,7 +26,6 @@ Public Class Settings
         New Setting("SystemCount", 0, Source:=Sources.Registry, Encrypted:=True),
         New Setting("SystemLaunchCount", 0, Source:=Sources.Registry, Encrypted:=True),
         New Setting("SystemLastVersionReg", 0, Source:=Sources.Registry, Encrypted:=True),
-        New Setting("SystemHighestSavedBetaVersionReg", 0, Source:=Sources.Registry, Encrypted:=True),
         New Setting("SystemHighestBetaVersionReg", 0, Source:=Sources.Registry, Encrypted:=True),
         New Setting("SystemHighestAlphaVersionReg", 0, Source:=Sources.Registry, Encrypted:=True),
         New Setting("SystemHelpVersion", 0, Source:=Sources.Registry),
@@ -115,14 +114,15 @@ Public Class Settings
         New Setting("LinkEasyTierVersion", -1, Source:=Sources.Registry),
         New Setting("ToolHelpChinese", True, Source:=Sources.Registry),
         New Setting("ToolDownloadThread", 63, Source:=Sources.Registry),
-        New Setting("ToolDownloadSpeed", 42, Source:=Sources.Registry, OnChanged:=AddressOf ModNet.UpdateNetTaskSpeedLimitHigh),
+        New Setting("ToolDownloadSpeed", 42, Source:=Sources.Registry, OnChanged:=AddressOf UpdateNetTaskSpeedLimitHigh),
         New Setting("ToolDownloadSource", 1, Source:=Sources.Registry),
         New Setting("ToolDownloadVersion", 1, Source:=Sources.Registry),
         New Setting("ToolDownloadTranslate", 0, Source:=Sources.Registry),
         New Setting("ToolDownloadTranslateV2", 1, Source:=Sources.Registry),
-        New Setting("ToolDownloadCert", False, Source:=Sources.Registry, OnChanged:=AddressOf ModNet.ShouldValidateSslCertificateOnLogin),
+        New Setting("ToolDownloadCert", True, Source:=Sources.Registry, OnChanged:=AddressOf ShouldValidateSslCertificateOnLogin),
         New Setting("ToolDownloadMod", 2, Source:=Sources.Registry),
         New Setting("ToolModLocalNameStyle", 0, Source:=Sources.Registry),
+        New Setting("ToolDownloadTranslateDescription", True, Source:=Sources.Registry),
         New Setting("ToolUpdateRelease", False, Source:=Sources.Registry),
         New Setting("ToolUpdateSnapshot", False, Source:=Sources.Registry),
         New Setting("ToolUpdateReleaseLast", "", Source:=Sources.Registry),
@@ -196,6 +196,15 @@ Public Class Settings
         New Setting("VersionServerAuthName", "", Source:=Sources.Instance),
         New Setting("VersionServerAuthServer", "", Source:=Sources.Instance)
     }).ToDictionary(Function(e) e.Key)
+
+    ''' <summary>
+    ''' 可能影响安全性的设置列表。
+    ''' </summary>
+    Public Shared UnsafeSettings As String() = {
+        "LaunchAdvanceRun", "LaunchAdvanceJvm", "LaunchAdvanceGame", "UiCustomNet", "HintCustomCommand", "LaunchArgumentJavaAll", "LaunchArgumentJavaSelect",
+        "SystemSystemCache", "LaunchFolderSelect", "LaunchFolders", "ToolDownloadCert", "CacheAuthServerServer",
+        "VersionAdvanceRun", "VersionAdvanceJvm", "VersionAdvanceGame", "VersionArgumentJavaSelect", "VersionServerNide", "VersionServerAuthServer"
+    }
 
     Public Enum Sources
         Normal
@@ -298,12 +307,15 @@ Public Class Settings
     ''' 写入某个未经加密的设置项。
     ''' 若该设置项经过了加密，则会抛出异常。
     ''' </summary>
-    Public Shared Sub SetSafe(Key As String, Value As Object, Optional Instance As McInstance = Nothing)
+    ''' <returns>用户取消安全确认时返回 False。</returns>
+    Public Shared Function SetSafe(Key As String, Value As Object, Optional Instance As McInstance = Nothing) As Boolean
         Dim Entry As Setting = Nothing
         If Not Entries.TryGetValue(Key, Entry) Then Throw New KeyNotFoundException("未找到设置项：" & Key)
         If Entry.Encrypted Then Throw New InvalidOperationException("禁止写入加密设置项：" & Key)
+        If UnsafeSettings.Contains(Key) AndAlso Not CustomEvent.SafetyConfirm("即将修改设置：" & Key & " → " & Value) Then Return False
         [Set](Key, Value, Instance)
-    End Sub
+        Return True
+    End Function
 
     ''' <summary>
     ''' 获取某个设置项的值。

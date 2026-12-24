@@ -15,4 +15,12 @@ Public Module ModModpack
         Return PclModpack.ModpackInstall(File, InstanceName, Logo)
     End Function
 
+    ''' <summary>
+    ''' 获取安装整合包时使用的版本名。
+    ''' </summary>
+    ''' <param name="AlwaysAsk">版本名可用时是否也弹窗确认。</param>
+    Public Function GetModpackInstanceName(InstanceName As String, Optional AlwaysAsk As Boolean = False) As String
+        Return PclModpack.GetModpackInstanceName(InstanceName, AlwaysAsk)
+    End Function
+
 End Module

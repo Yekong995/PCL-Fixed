@@ -449,6 +449,9 @@ public static class PclJava {
                         LoaderCombo<int> JavaLoader = CreateJavaDownloadLoader(JavaToDownload);
                         try {
                             JavaLoader.WaitForExit(IsForceRestart: true, c: c, p: p?.SplitTo(0.95));
+                        } catch (Exception ex) {
+                            ex.ThrowIfCanceled();
+                            Logger.Warn(ex, "在选择 Java 时自动下载 Java 失败", LogBehavior.Toast);
                         } finally {
                             JavaLoader.Cancel(); // 确保取消时中止 Java 下载
                         }

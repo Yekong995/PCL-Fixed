@@ -187,6 +187,17 @@ public static class PclDownload {
 
     #region DlOptiFineList | OptiFine 版本列表
 
+    private static void SetOptiFineRequiredVersion(DlOptiFineListEntry Entry, string Raw) {
+        Raw = Raw.Trim();
+        if (Raw.Contains("N/A")) return;
+        string Version = Raw.AfterFirst("Forge").TrimStart(' ', '#');
+        if (Raw.StartsWithF("NeoForge")) {
+            Entry.RequiredNeoForgeVersion = Version;
+        } else {
+            Entry.RequiredForgeVersion = Version;
+        }
+    }
+
     /// <summary>
     /// OptiFine 版本列表，主加载器。
     /// </summary>
@@ -238,10 +249,9 @@ public static class PclDownload {
                     ReleaseTime = new[] { ReleaseTime[i].Split('.')[2], ReleaseTime[i].Split('.')[1], ReleaseTime[i].Split('.')[0] }.Join('/'),
                     IsPreview = Name[i].ContainsIgnoreCase("pre"),
                     Inherit = Name[i].ToString().Split(' ')[0],
-                    FileName = (Name[i].ContainsIgnoreCase("pre") ? "preview_" : "") + "OptiFine_" + Name[i].Replace(" ", "_") + ".jar",
-                    RequiredForgeVersion = Forge[i].Replace("Forge ", "").Replace("#", "")
+                    FileName = (Name[i].ContainsIgnoreCase("pre") ? "preview_" : "") + "OptiFine_" + Name[i].Replace(" ", "_") + ".jar"
                 };
-                if (Entry.RequiredForgeVersion.Contains("N/A")) Entry.RequiredForgeVersion = null;
+                SetOptiFineRequiredVersion(Entry, Forge[i]);
                 Entry.InstanceName = Entry.Inherit + "-OptiFine_" + Name[i].AfterFirst(" ").Replace(" ", "_");
                 Versions.Add(Entry);
             }
@@ -265,10 +275,9 @@ public static class PclDownload {
                     ReleaseTime = "",
                     IsPreview = Token["patch"].ToString().ContainsIgnoreCase("pre"),
                     Inherit = Token["mcversion"].ToString(),
-                    FileName = Token["filename"].ToString(),
-                    RequiredForgeVersion = (Token["forge"] ?? (JToken)"").ToString().Replace("Forge ", "").Replace("#", "")
+                    FileName = Token["filename"].ToString()
                 };
-                if (Entry.RequiredForgeVersion.Contains("N/A")) Entry.RequiredForgeVersion = null;
+                SetOptiFineRequiredVersion(Entry, Token["forge"]?.ToString() ?? "");
                 Entry.InstanceName = Entry.Inherit + "-OptiFine_" + (Token["type"].ToString() + " " + Token["patch"].ToString()).Replace(".0 ", " ").Replace(" ", "_").Replace(Entry.Inherit + "_", "");
                 Versions.Add(Entry);
             }
@@ -1148,6 +1157,10 @@ public class DlOptiFineListEntry {
     /// 需要的最低 Forge 版本。空字符串为无限制，Nothing 为不兼容，“28.1.56” 表示版本号，“1161” 表示版本号的最后一位。
     /// </summary>
     public string RequiredForgeVersion;
+    /// <summary>
+    /// 兼容的 NeoForge 版本，格式同 RequiredForgeVersion。
+    /// </summary>
+    public string RequiredNeoForgeVersion;
 }
 
 public struct DlForgeListResult {

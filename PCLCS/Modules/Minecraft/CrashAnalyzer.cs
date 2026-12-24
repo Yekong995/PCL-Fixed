@@ -889,12 +889,16 @@ public class CrashAnalyzer {
         Action Button2Action = (IsManualAnalyze || DirectFile is null) ? null :
             () => {
                 // 弹窗选择：查看输出
-                if (FileUtils.Exists(DirectFile.Value.Key)) {
-                    PclCore.StartProcess(DirectFile.Value.Key);
-                } else {
-                    string FilePath = PclCore.GetPathTemp() + "Crash.txt";
+                string FilePath = DirectFile.Value.Key;
+                if (!FileUtils.Exists(FilePath)) {
+                    FilePath = PclCore.GetPathTemp() + "Crash.txt";
                     FileUtils.Write(FilePath, DirectFile.Value.Value.Join(Environment.NewLine));
+                }
+                try {
                     PclCore.StartProcess(FilePath);
+                } catch (Exception ex) {
+                    Logger.Warn(ex, $"打开日志文件失败（{FilePath}）");
+                    PclCore.OpenExplorer(FilePath);
                 }
             };
         int Choice = PclUiBridge.ShowCrashMsgBox(Detail, IsManualAnalyze ? "错误报告分析结果" : "Minecraft 出现错误",

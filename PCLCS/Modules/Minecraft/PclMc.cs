@@ -667,6 +667,18 @@ public static class PclMc {
     }
     private static string OSVersion = new Microsoft.VisualBasic.Devices.ComputerInfo().OSVersion;
 
+    // Mojang 为 Minecraft2Shell 漏洞发布的 FreeType 修复文件。
+    private static readonly Dictionary<string, McLibEntry> McFreeTypePatches = new() {
+        ["org.lwjgl:lwjgl-freetype:3.4.1"] = new() {
+            OriginalName = "org.lwjgl:lwjgl-freetype:3.4.1-mojang-2.15.0.3", Size = 465189, SHA1 = "adc701da456af7e4efd08385e55428ce986739e8" },
+        ["org.lwjgl:lwjgl-freetype:3.4.1:natives-windows"] = new() {
+            OriginalName = "org.lwjgl:lwjgl-freetype:3.4.1-mojang-2.15.0.3:natives-windows", Size = 1190827, SHA1 = "c9d78fd1df6e7ff7eff4db0126786755a6a19cd9" },
+        ["org.lwjgl:lwjgl-freetype:3.4.3"] = new() {
+            OriginalName = "org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0", Size = 469281, SHA1 = "134bc57b83e78a7f954a0f078093e319739d42ea" },
+        ["org.lwjgl:lwjgl-freetype:3.4.3:natives-windows"] = new() {
+            OriginalName = "org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0:natives-windows", Size = 1190826, SHA1 = "f85d0f5acaa594f9e93d657f8feff85d6a427b6a" }
+    };
+
     /// <summary>
     /// 递归获取 Minecraft 某一版本的完整支持库列表。
     /// </summary>
@@ -830,6 +842,16 @@ public static class PclMc {
                 ResultArray.Add(Key, BasicArray[i]);
             }
         }
+
+        // 去重后再替换，避免补丁版本号影响原有的版本选择。
+        foreach (McLibEntry Entry in ResultArray.Values) {
+            if (Entry.IsNatives || !McFreeTypePatches.TryGetValue(Entry.OriginalName, out McLibEntry Patch)) continue;
+            Entry.OriginalName = Patch.OriginalName;
+            Entry.LocalPath = McLibGet(Patch.OriginalName, CustomMcFolder: CustomMcFolder);
+            Entry.Url = "https://libraries.minecraft.net/" + McLibGet(Patch.OriginalName, WithHead: false, CustomMcFolder: CustomMcFolder).Replace('\\', '/');
+            Entry.Size = Patch.Size;
+            Entry.SHA1 = Patch.SHA1;
+        }
         return ResultArray.Values.ToList();
     }
 
@@ -899,8 +921,10 @@ public static class PclMc {
         // 跳过校验
         if (ShouldIgnoreFileCheck(Instance)) {
             Logger.Warn("设置要求尽量忽略文件检查，这可能会保留有误的文件");
+            HashSet<string> FreeTypePatchPaths = new(McFreeTypePatches.Values.Select(Patch => McLibGet(Patch.OriginalName)), StringComparer.OrdinalIgnoreCase);
             Result = Result.Where(
             f => {
+                if (FreeTypePatchPaths.Contains(f.LocalPath)) return true; // 安全补丁不能跳过校验
                 if (FileUtils.Exists(f.LocalPath)) {
                     Logger.Warn($"跳过下载的支持库文件：{f.LocalPath}");
                     return false;

@@ -9,7 +9,7 @@ Public Module ResourceUiExtensions
     ''' 将当前工程信息实例化为控件。
     ''' </summary>
     <Extension>
-    Public Function ToResourceItem(Project As ResourceProject, ShowMcVersionDesc As Boolean, ShowLoaderDesc As Boolean) As MyVirtualizingElement(Of MyResourceItem)
+    Public Function ToResourceItem(Project As ResourceProject, ShowMcVersionDesc As Boolean, ShowLoaderDesc As Boolean, Optional ProjectModLoaders As ModLoaders? = Nothing) As MyVirtualizingElement(Of MyResourceItem)
         '获取版本描述
         Dim GameVersionDescription As String
         If Project.Drops Is Nothing OrElse Not Project.Drops.Any() Then
@@ -58,16 +58,11 @@ Public Module ResourceUiExtensions
         End If
         '获取 Mod 加载器描述
         Dim ModLoaderDescriptionFull As String, ModLoaderDescriptionPart As String
-        Dim ModLoadersForDesc = Project.LoadersOfVersion.Flags().ToList()
+        Dim ModLoadersForDesc = If(ProjectModLoaders, Project.ModLoaders).Flags().ToList()
         Select Case ModLoadersForDesc.Count
             Case 0
-                If ModLoadersForDesc.IsSingle Then
-                    ModLoaderDescriptionFull = "仅 " & ModLoadersForDesc.Single.ToString
-                    ModLoaderDescriptionPart = ModLoadersForDesc.Single.ToString
-                Else
-                    ModLoaderDescriptionFull = "未知"
-                    ModLoaderDescriptionPart = ""
-                End If
+                ModLoaderDescriptionFull = "未知"
+                ModLoaderDescriptionPart = ""
             Case 1
                 ModLoaderDescriptionFull = "仅 " & ModLoadersForDesc.Single.ToString
                 ModLoaderDescriptionPart = ModLoadersForDesc.Single.ToString
@@ -96,7 +91,8 @@ Public Module ResourceUiExtensions
                 NewItem.SubTitle = Titles.SubTitle
             End If
             NewItem.Tags = Project.Tags
-            NewItem.Description = Project.Description.ReplaceLineEndings("")
+            WeakEventManager(Of ResourceProject, EventArgs).AddHandler(Project, NameOf(Project.InfoUpdated), AddressOf NewItem.UpdateInfo)
+            NewItem.UpdateInfo(Project, EventArgs.Empty)
             '下边栏
             If Not ShowMcVersionDesc AndAlso Not ShowLoaderDesc Then
                 '全部隐藏

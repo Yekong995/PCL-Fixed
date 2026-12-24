@@ -169,7 +169,7 @@ public static class PclUiBridge {
     /// <summary>对应 FrmMain.PageChange（切换页面事件），参数为（页面类型名, 子页面类型名或 null）。</summary>
     public static Action<string, string> PageChangeByEvent;
     /// <summary>对应 Settings.SetSafe(Key, Value, Instance)。</summary>
-    public static Action<string, object, object> SettingSetSafe;
+    public static Func<string, object, object, bool> SettingSetSafe;
     /// <summary>对应 FrmMain.BtnExtraMusic.Show/Logo/LogoScale/ToolTip。参数为（是否显示, 图标名 Play/Music, LogoScale, ToolTip）。</summary>
     public static Action<bool, string, double, string> UpdateMusicButton;
     /// <summary>对应 FrmMain.BtnExtraMusic.Progress。参数为播放进度（0-1）。</summary>
@@ -246,8 +246,6 @@ public static class PclUiBridge {
     public static Action<bool> ModPageLoadShowProgress;
     /// <summary>对应 FrmInstanceMod.Load.Text（写）。</summary>
     public static Action<string> ModPageLoadText;
-    /// <summary>对应 FrmInstanceMod.LoaderRun(Type)。</summary>
-    public static Action<LoaderFolderRunType> ModPageLoaderRun;
     /// <summary>对应 PageInstanceMod.UpdatingInstanceModFolders.Contains(Folder)。</summary>
     public static Func<string, bool> ModPageUpdatingFolderContains;
     /// <summary>对应 PageInstanceLeft.Instance（读）。</summary>
@@ -492,6 +490,7 @@ public abstract class LoaderBase : ILoadingTrigger {
             Thread.Sleep(10);
         } while (State == LoadState.Loading);
         if (State == LoadState.Finished) {
+            p?.Finish();
             return;
         } else if (State == LoadState.Canceled) {
             throw new OperationCanceledException("加载器执行已中断");
@@ -610,10 +609,10 @@ public class LoaderTask<TIn, TOut> : LoaderBase, ILoaderTaskRestartable {
             Input = StartGetInput(Input);
         } catch (Exception ex) when (ex.IsCanceled()) {
             // 线程因获取输入期间加载器被重启而中断，此时输入无效，直接忽略，不应视为加载失败
-            Logger.Trace(ex, $"加载输入获取因取消而中断（{Name}）");
-            return true;
+            Logger.Trace(ex, $"获取加载输入时取消（{Name}）");
+            return false;
         } catch (Exception ex) {
-            Logger.Error(ex, $"加载输入获取失败（{Name}）", LogBehavior.Toast);
+            Logger.Error(ex, $"获取加载输入失败（{Name}）", LogBehavior.Toast);
             Error = ex;
             lock (LockState) {
                 State = LoadState.Failed;

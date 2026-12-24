@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -519,13 +520,7 @@ ExitDataLoad:
             }
             if (State != McInstanceState.Error && Version.Reliable) {
                 PclCore.WriteIni(PathVersion + "PCL\\Setup.ini", "ReleaseTime", ReleaseTime.ToString("yyyy'-'MM'-'dd HH':'mm"));
-                PclCore.WriteIni(PathVersion + "PCL\\Setup.ini", "VersionFabric", Version.ModLoaders.HasFlagF(ModLoaders.Fabric) ? Version.ModLoaderVersions[ModLoaders.Fabric] : null);
-                PclCore.WriteIni(PathVersion + "PCL\\Setup.ini", "VersionOptiFine", Version.OptiFineAsMod ? null : Version.OptiFine);
-                PclCore.WriteIni(PathVersion + "PCL\\Setup.ini", "VersionLiteLoader", Version.ModLoaders.HasFlagF(ModLoaders.LiteLoader).ToString());
-                PclCore.WriteIni(PathVersion + "PCL\\Setup.ini", "VersionForge", Version.ModLoaders.HasFlagF(ModLoaders.Forge) ? Version.ModLoaderVersions[ModLoaders.Forge] : null);
-                PclCore.WriteIni(PathVersion + "PCL\\Setup.ini", "VersionNeoForge", Version.ModLoaders.HasFlagF(ModLoaders.NeoForge) ? Version.ModLoaderVersions[ModLoaders.NeoForge] : null);
-                PclCore.WriteIni(PathVersion + "PCL\\Setup.ini", "VersionVanillaName", Version.VanillaName);
-                PclCore.WriteIni(PathVersion + "PCL\\Setup.ini", "VersionVanilla", Version.Vanilla.ToString());
+                TryInitializeInstallManifest();
             }
         } catch (Exception ex) {
             Info = ex.GetDisplay(false);
@@ -538,6 +533,28 @@ ExitDataLoad:
         return this;
     }
     public bool IsLoaded = false;
+
+    private void TryInitializeInstallManifest() {
+        try {
+            if (Configs.McInstallManifest.Get(Config) is not null) return;
+            // 从版本 JSON 重新识别导入的实例，避免把旧缓存中的推测信息写入 manifest。
+            McVersion VersionInfo = new McVersion(Name, JsonObject, JsonVersion);
+            if (!VersionInfo.Reliable || string.IsNullOrWhiteSpace(VersionInfo.VanillaName) || VersionInfo.VanillaName is "Unknown" or "Old") return;
+            if (VersionInfo.ModLoaderVersions.Values.Any(Value => string.IsNullOrWhiteSpace(Value) || Value == "未知版本")) return;
+            if (VersionInfo.OptiFine is "" or "未知版本") return;
+
+            JObject OptiFine = VersionInfo.OptiFine is null ? null : new JObject {
+                ["InstanceName"] = $"{VersionInfo.VanillaName}-OptiFine_HD_U_{VersionInfo.OptiFine}"
+            };
+            McComponents Components = new McComponents(VersionInfo.VanillaName, new Dictionary<ModLoaders, string>(VersionInfo.ModLoaderVersions), OptiFine);
+            Configs.McInstallManifest.Set(new McInstallManifest(Versions.McInstallManifestVersion, Components, DateTime.UtcNow, []), Config);
+            Config.Save();
+        } catch (Exception ex) {
+            Logger.Warn(ex, $"创建 manifest 失败（{Name}）");
+            Configs.McInstallManifest.Set(null, Config);
+        }
+    }
+
     /// <summary>
     /// 根据当前组件信息刷新版本描述。
     /// </summary>

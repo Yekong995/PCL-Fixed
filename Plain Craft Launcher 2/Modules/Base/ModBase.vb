@@ -6,12 +6,12 @@ Public Module ModBase
 #Region "声明"
 
     '下列版本信息由更新器自动修改
-    Public Const VersionBaseName As String = "2.99.0.1" '显示用版本名
+    Public Const VersionBaseName As String = "2.99.2.0" '显示用版本名
     Public Const CommitHash As String = "" 'Commit Hash，由 GitHub Workflow 自动替换
 #If RELEASE Then
-    Public Const VersionCode As Integer = 415 '正式版
+    Public Const VersionCode As Integer = 421 '正式版
 #Else
-    Public Const VersionCode As Integer = 416 '快照版
+    Public Const VersionCode As Integer = 422 '快照版
 #End If
 
     '版本信息
@@ -325,7 +325,7 @@ Public Module ModBase
             End Sub
         End If
         If PclUiBridge.SettingSetSafe Is Nothing Then
-            PclUiBridge.SettingSetSafe = Sub(Key As String, Value As Object, Instance As Object) Settings.SetSafe(Key, Value, TryCast(Instance, McInstance))
+            PclUiBridge.SettingSetSafe = Function(Key As String, Value As Object, Instance As Object) Settings.SetSafe(Key, Value, TryCast(Instance, McInstance))
         End If
         'ModMusic：音乐按钮与设置页 UI
         If PclUiBridge.UpdateMusicButton Is Nothing Then
@@ -521,9 +521,6 @@ Public Module ModBase
         End If
         If PclUiBridge.ModPageLoadText Is Nothing Then
             PclUiBridge.ModPageLoadText = Sub(Text As String) If FrmInstanceMod IsNot Nothing Then FrmInstanceMod.Load.Text = Text
-        End If
-        If PclUiBridge.ModPageLoaderRun Is Nothing Then
-            PclUiBridge.ModPageLoaderRun = Sub(Type As LoaderFolderRunType) If FrmInstanceMod IsNot Nothing Then FrmInstanceMod.LoaderRun(Type)
         End If
         If PclUiBridge.ModPageUpdatingFolderContains Is Nothing Then
             PclUiBridge.ModPageUpdatingFolderContains = Function(Folder As String) PageInstanceMod.UpdatingInstanceModFolders.Contains(Folder)

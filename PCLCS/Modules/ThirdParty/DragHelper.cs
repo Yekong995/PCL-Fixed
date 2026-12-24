@@ -86,7 +86,6 @@ public class DragHelper {
     private const uint WM_DROPFILES = 0x233;
     private const uint MSGFLT_ALLOW = 1;
     private const uint MSGFLT_ADD = 1;
-    private const int MAX_PATH = 260;
 
     private static void ChangeMessageFilter(IntPtr handle) {
         Version ver = Environment.OSVersion.Version;
@@ -118,9 +117,10 @@ public class DragHelper {
         dropFilePaths = new string[(int)fileCount];
 
         for (uint i = 0; i < fileCount; i++) {
-            StringBuilder sb = new StringBuilder(MAX_PATH);
-            uint result = DragQueryFile(wParam, i, sb, sb.Capacity);
-            if (result > 0) dropFilePaths[(int)i] = sb.ToString();
+            uint length = DragQueryFile(wParam, i, null, 0);
+            if (length == 0) continue;
+            var sb = new StringBuilder((int)length + 1);
+            if (DragQueryFile(wParam, i, sb, sb.Capacity) == length) dropFilePaths[i] = sb.ToString();
         }
 
         DragQueryPoint(wParam, ref dropPoint);

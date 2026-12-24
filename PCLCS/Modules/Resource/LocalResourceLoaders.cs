@@ -1,5 +1,5 @@
 // 由 VB Modules\Resource\LocalResourceLoaders.vb 迁移而来。
-// VB UI 依赖（FrmInstanceMod.Load、FrmInstanceMod.LoaderRun、PageInstanceMod.UpdatingInstanceModFolders、
+// VB UI 依赖（FrmInstanceMod.Load、PageInstanceMod.UpdatingInstanceModFolders、
 // PageInstanceLeft.Instance、FrmInstanceMod.Filter/RefreshUI/RefreshBars、ModeDebug）经 PclUiBridge 桥接。
 #nullable disable
 
@@ -27,6 +27,7 @@ public static class LocalResourceLoaders {
 
     private static void LocalResourceFileLoad(LoaderTask<string, List<LocalResourceFile>> Loader) {
         try {
+            McVersion Target = PclUiBridge.ModPageInstanceGet().Version;
             PclCore.RunInUiWait(() => PclUiBridge.ModPageLoadShowProgress?.Invoke(false));
 
             // 等待 Mod 更新完成
@@ -41,7 +42,7 @@ public static class LocalResourceLoaders {
                 } finally {
                     PclCore.RunInUiWait(() => PclUiBridge.ModPageLoadText?.Invoke("正在加载 Mod 列表"));
                 }
-                PclUiBridge.ModPageLoaderRun?.Invoke(LoaderFolderRunType.UpdateOnly);
+                PclLoader.LoaderFolderRun(Loader, Loader.Input, LoaderFolderRunType.UpdateOnly);
             }
 
             // 获取 Mod 文件夹下的可用文件列表
@@ -50,10 +51,9 @@ public static class LocalResourceLoaders {
                 foreach (string File in DirectoryUtils.EnumerateFiles(Loader.Input, true)) {
                     if (!PathUtils.IsSame(PathUtils.RemoveLastPart(File), Loader.Input)) {
                         // 仅当 Forge 1.13- 且文件夹名与版本号相同时，才加载该子文件夹下的 Mod
-                        McInstance Instance = PclUiBridge.ModPageInstanceGet();
-                        if (!(Instance is not null && Instance.Version.ModLoaders.HasFlagF(ModLoaders.Forge) &&
-                              Instance.Version.Vanilla.Major < 13 &&
-                              PathUtils.GetLastPart(PathUtils.RemoveLastPart(File)) == $"1.{Instance.Version.Vanilla.Major}.{Instance.Version.Vanilla.Build}")) {
+                        if (!(Target.ModLoaders.HasFlagF(ModLoaders.Forge) &&
+                              Target.Vanilla.Major < 13 &&
+                              PathUtils.GetLastPart(PathUtils.RemoveLastPart(File)) == $"1.{Target.Vanilla.Major}.{Target.Vanilla.Build}")) {
                             continue;
                         }
                     }
@@ -107,7 +107,7 @@ public static class LocalResourceLoaders {
 
             // 开始联网加载
             // TODO: 添加信息获取中提示
-            LocalResourceOnlineLoader.Start((ModList, Cache, PclUiBridge.ModPageInstanceGet().Version), IsForceRestart: true);
+            LocalResourceOnlineLoader.Start((ModList, Cache, Target), IsForceRestart: true);
 
         } catch (Exception ex) {
             Logger.Warn(ex, "Mod 列表加载失败");
@@ -126,6 +126,10 @@ public static class LocalResourceLoaders {
         // 读取缓存，获取需要更新的 Mod 列表
         foreach (LocalResourceFile ModEntry in Loader.Input.ModList) {
             if (Loader.IsCanceled) return;
+            if (ModEntry.File.Length > int.MaxValue) { // #8976
+                Logger.Info($"文件过大，跳过联网获取 Mod 信息：{ModEntry.File.Name}");
+                continue;
+            }
             string CacheKey = ModEntry.ModrinthHash + Loader.Input.Target.VanillaName + TargetModLoaders;
             if (Cache.ContainsKey(CacheKey)) {
                 ModEntry.FromJson((JObject)Cache[CacheKey]);

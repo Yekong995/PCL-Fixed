@@ -172,6 +172,28 @@ public static class PclModpack {
             "不兼容的加载器", "取消", $"不安装 {LoaderName} 并继续", null, false, false) == 1) throw new OperationCanceledException();
     }
 
+    /// <summary>
+    /// 获取安装整合包时使用的版本名。
+    /// </summary>
+    /// <param name="AlwaysAsk">版本名可用时是否也弹窗确认。</param>
+    public static string GetModpackInstanceName(string InstanceName, bool AlwaysAsk = false) {
+        string Folder = Path.Combine(PclUiBridge.McFolderSelectedGet(), "versions");
+        string Prompt = "";
+        InstanceName ??= "";
+        if (new ValidateFolderName().Validate(InstanceName) == "") {
+            string AvailableName = PathUtils.GetLastPart(PathUtils.GetNonConflictingPath(Path.Combine(Folder, InstanceName)));
+            if (AvailableName != InstanceName) {
+                Prompt = "版本名称重复，请确认新名称";
+                InstanceName = AvailableName;
+            } else if (!AlwaysAsk) {
+                return InstanceName;
+            }
+        }
+        InstanceName = PclUiBridge.ModpackInput?.Invoke("输入版本名称", Prompt, InstanceName, new ValidateBase[] { new ValidateFolderName(Folder) }, "");
+        if (string.IsNullOrEmpty(InstanceName)) throw new OperationCanceledException();
+        return InstanceName;
+    }
+
 #region 不同类型整合包的安装方法
 
     // CurseForge
@@ -188,13 +210,7 @@ public static class PclModpack {
         if (Json["minecraft"] is null || Json["minecraft"]["version"] is null) throw new Exception("CurseForge 整合包未提供 Minecraft 版本信息");
 
         // 获取版本名
-        if (InstanceName is null) {
-            InstanceName = Json["name"]?.ToString() ?? "";
-            ValidateFolderName Validate = new ValidateFolderName(PclUiBridge.McFolderSelectedGet() + "versions");
-            if (Validate.Validate(InstanceName) != "") InstanceName = "";
-            if (InstanceName == "") InstanceName = PclUiBridge.ModpackInput?.Invoke("输入版本名称", "", "", new ValidateBase[] { Validate }, "");
-            if (string.IsNullOrEmpty(InstanceName)) throw new OperationCanceledException();
-        }
+        InstanceName ??= GetModpackInstanceName(Json["name"]?.ToString());
         string VersionFolder = PathUtils.AddSlashSuffix(Path.Combine(PclUiBridge.McFolderSelectedGet(), "versions", InstanceName) + "\\");
 
         // 获取 Mod API 版本信息
@@ -289,7 +305,7 @@ public static class PclModpack {
                     if (FileList.ContainsKey(Id)) continue;
                     // 可选 Mod 提示
                     if (ModOptionalList.Contains(Id)) {
-                        if (PclUiBridge.ShowModpackMsgBox?.Invoke("是否要下载整合包中的可选文件 " + ModJson["displayName"].ToString() + "？", "下载可选文件", "是", "否", null, false, false) == 2) {
+                        if (PclUiBridge.ShowModpackMsgBox?.Invoke("是否要下载整合包中的可选文件 " + ModJson["fileName"].ToString() + "？", "下载可选文件", "是", "否", null, false, false) == 2) {
                             continue;
                         }
                     }
@@ -419,13 +435,7 @@ public static class PclModpack {
             }
         }
         // 获取版本名
-        if (InstanceName is null) {
-            InstanceName = Json["name"]?.ToString() ?? "";
-            ValidateFolderName Validate = new ValidateFolderName(PclUiBridge.McFolderSelectedGet() + "versions");
-            if (Validate.Validate(InstanceName) != "") InstanceName = "";
-            if (InstanceName == "") InstanceName = PclUiBridge.ModpackInput?.Invoke("输入版本名称", "", "", new ValidateBase[] { Validate }, "");
-            if (string.IsNullOrEmpty(InstanceName)) throw new OperationCanceledException();
-        }
+        InstanceName ??= GetModpackInstanceName(Json["name"]?.ToString());
         string VersionFolder = Path.Combine(PclUiBridge.McFolderSelectedGet(), "versions", InstanceName) + "\\";
         // 解压
         string InstallTemp = PclUiBridge.RequestTaskTempFolder();
@@ -524,11 +534,7 @@ public static class PclModpack {
             throw new Exception("HMCL 整合包安装信息存在问题", ex);
         }
         // 获取版本名
-        string InstanceName = Json["name"]?.ToString() ?? "";
-        ValidateFolderName Validate = new ValidateFolderName(PclUiBridge.McFolderSelectedGet() + "versions");
-        if (Validate.Validate(InstanceName) != "") InstanceName = "";
-        if (InstanceName == "") InstanceName = PclUiBridge.ModpackInput?.Invoke("输入版本名称", "", "", new ValidateBase[] { Validate }, "");
-        if (string.IsNullOrEmpty(InstanceName)) throw new OperationCanceledException();
+        string InstanceName = GetModpackInstanceName(Json["name"]?.ToString());
         string VersionFolder = Path.Combine(PclUiBridge.McFolderSelectedGet(), "versions", InstanceName) + "\\";
         // 解压
         string InstallTemp = PclUiBridge.RequestTaskTempFolder();
@@ -572,11 +578,7 @@ public static class PclModpack {
             throw new Exception("MMC 整合包安装信息存在问题", ex);
         }
         // 获取版本名
-        string InstanceName = PackInstance.RegexSeek("(?<=\\nname\\=)[^\\n]+") ?? "";
-        ValidateFolderName Validate = new ValidateFolderName(PclUiBridge.McFolderSelectedGet() + "versions");
-        if (Validate.Validate(InstanceName) != "") InstanceName = "";
-        if (InstanceName == "") InstanceName = PclUiBridge.ModpackInput?.Invoke("输入版本名称", "", "", new ValidateBase[] { Validate }, "");
-        if (string.IsNullOrEmpty(InstanceName)) throw new OperationCanceledException();
+        string InstanceName = GetModpackInstanceName(PackInstance.RegexSeek(@"(?m)(?<=^name=)[^\r\n]+"));
         string VersionFolder = Path.Combine(PclUiBridge.McFolderSelectedGet(), "versions", InstanceName) + "\\";
         // 解压
         string InstallTemp = PclUiBridge.RequestTaskTempFolder();
@@ -710,13 +712,7 @@ public static class PclModpack {
             throw new Exception("MCBBS 整合包安装信息存在问题", ex);
         }
         // 获取版本名
-        if (InstanceName is null) {
-            InstanceName = Json["name"]?.ToString() ?? "";
-            ValidateFolderName Validate = new ValidateFolderName(PclUiBridge.McFolderSelectedGet() + "versions");
-            if (Validate.Validate(InstanceName) != "") InstanceName = "";
-            if (InstanceName == "") InstanceName = PclUiBridge.ModpackInput?.Invoke("输入版本名称", "", "", new ValidateBase[] { Validate }, "");
-            if (string.IsNullOrEmpty(InstanceName)) throw new OperationCanceledException();
-        }
+        InstanceName ??= GetModpackInstanceName(Json["name"]?.ToString());
         string VersionFolder = Path.Combine(PclUiBridge.McFolderSelectedGet(), "versions", InstanceName) + "\\";
         // 解压
         string InstallTemp = PclUiBridge.RequestTaskTempFolder();

@@ -219,7 +219,7 @@ public class CustomEvent : DependencyObject {
                             if (Type == EventType.打开帮助) {
                                 PclUiBridge.EnterHelpPage(Location);
                             } else {
-                                if (!EventSafetyConfirm("即将执行：" + Location + (Args.Length >= 2 ? " " + Arg1 : ""))) return;
+                                if (!SafetyConfirm("即将执行：" + Location + (Args.Length >= 2 ? " " + Arg1 : ""))) return;
                                 ProcessStartInfo Info = new ProcessStartInfo {
                                     Arguments = Args.Length >= 2 ? Arg1 : "",
                                     FileName = Location,
@@ -315,7 +315,7 @@ public class CustomEvent : DependencyObject {
                         PclUiBridge.ShowModpackMsgBox("EventData 必须为以 http:// 或 https:// 开头的网址。" + Environment.NewLine + "PCL 不支持其他乱七八糟的下载协议。", "事件执行失败", null, null, null, false, false);
                         return;
                     }
-                    if (!EventSafetyConfirm("即将从该网址下载文件：" + Environment.NewLine + Arg0)) return;
+                    if (!SafetyConfirm("即将从该网址下载文件：" + Environment.NewLine + Arg0)) return;
                     PclCore.RunInUi(
                     () => {
                         try {
@@ -339,7 +339,7 @@ public class CustomEvent : DependencyObject {
                 case EventType.修改设置:
                 case EventType.写入设置:
                     if (Args.Length == 1) throw new Exception($"EventType {Type} 需要至少 2 个以 | 分割的参数，例如 UiLauncherTransparent|400");
-                    PclUiBridge.SettingSetSafe(Arg0, Args[1], PclUiBridge.McInstanceSelectedGet());
+                    if (!PclUiBridge.SettingSetSafe(Arg0, Args[1], PclUiBridge.McInstanceSelectedGet())) return;
                     if (Args.Length == 2) PclUiBridge.ShowHint($"已写入设置：{Arg0} → {Args[1]}", HintType.Green);
                     break;
 
@@ -360,7 +360,7 @@ public class CustomEvent : DependencyObject {
                         if (string.IsNullOrWhiteSpace(Arg)) {
                             PclUiBridge.PageLinkJoin(null);
                         } else {
-                            if (!EventSafetyConfirm("即将加入第三方联机房间。")) return;
+                            if (!SafetyConfirm("即将加入第三方联机房间。")) return;
                             PclUiBridge.PageLinkJoin(Arg);
                         }
                     });
@@ -454,9 +454,9 @@ public class CustomEvent : DependencyObject {
     /// <summary>
     /// 弹出安全确认弹窗。返回是否继续执行。
     /// </summary>
-    private static bool EventSafetyConfirm(string Message) {
+    public static bool SafetyConfirm(string Message) {
         if (PclCore.GetSetting<bool>("HintCustomCommand")) return true;
-        switch (PclUiBridge.ShowModpackMsgBox(Message + Environment.NewLine + "请在确认没有安全隐患后再继续。", "执行确认", "继续", "继续且今后不再要求确认", "取消", false, false)) {
+        switch (PclUiBridge.ShowModpackMsgBox(Message + Environment.NewLine + "请确认该操作没有安全隐患。", "执行确认", "继续", "继续且今后不再要求确认", "取消", false, false)) {
             case 1:
                 return true;
             case 2:

@@ -321,13 +321,9 @@ Friend Module ModSecret
         PCLCS.Modules.ModSecret.UpdateReplace(ProcessId, OldFileName, NewFileName, TriggerRestart)
     End Sub
 
-    ''' <summary>
-    ''' 确保 PathTemp/Latest.exe 是最新正式版的 PCL，它会被用于整合包打包。
-    ''' 如果不是，则下载一个。
-    ''' </summary>
-    Friend Sub DownloadLatestPCL(Optional LoaderToSyncProgress As LoaderBase = Nothing)
-        PCLCS.Modules.ModSecret.DownloadLatestPCL(LoaderToSyncProgress)
-    End Sub
+    Friend Function DownloadLatestPCL(TargetBuildType As BuildTypes, LoaderToSyncProgress As LoaderBase) As String
+        Return PCLCS.Modules.ModSecret.DownloadLatestPCL(TargetBuildType.ToString(), LoaderToSyncProgress)
+    End Function
 
 #End Region
 

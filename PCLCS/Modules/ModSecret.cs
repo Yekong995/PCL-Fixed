@@ -161,12 +161,9 @@ public static partial class ModSecret {
     public static void UpdateReplace(int ProcessId, string OldFileName, string NewFileName, bool TriggerRestart) {
     }
 
-    /// <summary>
-    /// 确保 PathTemp/Latest.exe 是最新正式版的 PCL，它会被用于整合包打包。
-    /// 如果不是，则下载一个。
-    /// </summary>
-    public static void DownloadLatestPCL(LoaderBase LoaderToSyncProgress = null) {
-        // 注意：如果要自行实现这个功能，请换用另一个文件路径，以免与官方版本冲突
+    public static string DownloadLatestPCL(string TargetBuildType, LoaderBase LoaderToSyncProgress) {
+        // 开源版仅返回官方更新缓存路径，不下载或覆盖官方文件。
+        return $"{Paths.AppDataThenName}UpdateBase.{TargetBuildType}.exe";
     }
 
     #endregion
